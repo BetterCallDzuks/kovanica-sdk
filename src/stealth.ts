@@ -237,6 +237,13 @@ function isSmallOrder(pt: ExtendedPoint): boolean {
   return isIdentity(p8);
 }
 
+function isPrimeOrder(pt: ExtendedPoint): boolean {
+  // Rejects mixed-order points (P_prime + Q where Q is in the 8-torsion subgroup),
+  // preventing 3-bit small-subgroup key leakage in ECDH without altering valid
+  // prime-order shared secrets.
+  return isIdentity(scalarMult(ED_L, pt));
+}
+
 function decodePoint(bytes: Uint8Array): ExtendedPoint | null {
   if (bytes.length !== 32) return null;
 
@@ -349,6 +356,9 @@ function parseValidPoint(hex: string, label: string): ExtendedPoint {
   const pt = decodePoint(hexToBytes(clean));
   if (!pt || isIdentity(pt) || isSmallOrder(pt)) {
     throw new Error(`${label} is an invalid or small-order curve point`);
+  }
+  if (!isPrimeOrder(pt)) {
+    throw new Error(`${label} is a mixed-order curve point`);
   }
   return pt;
 }
@@ -548,17 +558,25 @@ export function generateStealthKeypair(): StealthKeypair {
 }
 
 /**
- * Deterministically derive KVP-103 stealth keys from a wallet mnemonic so
- * users can recover their stealth identity from their backup phrase.
+ * Deterministically derive KVP-103 stealth keys from a wallet mnemonic (and
+ * optional BIP-39 passphrase) so users can recover their stealth identity from
+ * their backup phrase while preserving passphrase isolation.
  */
-export function deriveStealthKeypairFromMnemonic(mnemonic: string): StealthKeypair {
+export function deriveStealthKeypairFromMnemonic(
+  mnemonic: string,
+  passphrase?: string,
+): StealthKeypair {
   const norm = mnemonic.trim().toLowerCase().replace(/\s+/g, " ");
   if (norm.split(" ").length < 12) {
     throw new Error("Mnemonic must contain at least 12 words");
   }
   const phraseBytes = TEXT_ENCODER.encode(norm);
-  const scanScalar = reduceScalarModL(blake3(concatBytes([DOMAIN_SCAN_KEY, phraseBytes])));
-  const spendScalar = reduceScalarModL(blake3(concatBytes([DOMAIN_SPEND_KEY, phraseBytes])));
+  const keyMaterial =
+    passphrase && passphrase.length > 0
+      ? concatBytes([phraseBytes, new Uint8Array([0]), TEXT_ENCODER.encode(passphrase)])
+      : phraseBytes;
+  const scanScalar = reduceScalarModL(blake3(concatBytes([DOMAIN_SCAN_KEY, keyMaterial])));
+  const spendScalar = reduceScalarModL(blake3(concatBytes([DOMAIN_SPEND_KEY, keyMaterial])));
   const scanPubkeyHex = pointToHex(scalarMult(scanScalar, ED_B));
   const spendPubkeyHex = pointToHex(scalarMult(spendScalar, ED_B));
   return {
