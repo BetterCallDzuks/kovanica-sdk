@@ -365,4 +365,60 @@ describe("KVP-103 Dual-Key Ed25519 Stealth Addresses", () => {
       }),
     ).toThrow(/scalar cannot be zero/);
   });
+
+  it("rejects mixed-order points (P_prime + order-2 torsion) to prevent small-subgroup leakage", () => {
+    // Adding the order-2 point (0, -1) to a prime-order point P=(x, y) yields (-x, -y),
+    // which passes 8*Q != O (not small-order) but fails L*Q == O (mixed-order).
+    const ED_P = 2n ** 255n - 19n;
+    const validHex = WEB_GOLDEN_VECTOR.kp.scanPubkeyHex;
+    const bytes = new Uint8Array(32);
+    for (let i = 0; i < 32; i += 1) {
+      bytes[i] = Number.parseInt(validHex.slice(i * 2, i * 2 + 2), 16);
+    }
+    const signBit = (bytes[31]! & 0x80) !== 0 ? 1 : 0;
+    let y = 0n;
+    for (let i = 0; i < 31; i += 1) {
+      y |= BigInt(bytes[i]!) << BigInt(8 * i);
+    }
+    y |= BigInt(bytes[31]! & 0x7f) << 248n;
+
+    const negY = ED_P - y;
+    const mixedBytes = new Uint8Array(32);
+    let tmp = negY;
+    for (let i = 0; i < 32; i += 1) {
+      mixedBytes[i] = Number(tmp & 0xffn);
+      tmp >>= 8n;
+    }
+    // Since ED_P is odd, (ED_P - x) has opposite parity to x (for x != 0)
+    if ((signBit ^ 1) === 1) {
+      mixedBytes[31]! |= 0x80;
+    }
+    const mixedHex = Array.from(mixedBytes, (b) => b.toString(16).padStart(2, "0")).join("");
+
+    expect(() =>
+      parseStealthMetaAddress(`st:kvnc:${mixedHex}:${WEB_GOLDEN_VECTOR.kp.spendPubkeyHex}`),
+    ).toThrow(/mixed-order/);
+    expect(() =>
+      deriveOnetimeSpendKey({
+        scanPrivkeyHex: WEB_GOLDEN_VECTOR.kp.scanPrivkeyHex,
+        spendPrivkeyHex: WEB_GOLDEN_VECTOR.kp.spendPrivkeyHex,
+        ephemeralPubkeyHex: mixedHex,
+      }),
+    ).toThrow(/mixed-order/);
+  });
+
+  it("supports optional BIP-39 passphrase isolation while staying backward-compatible", () => {
+    const mnemonic =
+      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    const base = deriveStealthKeypairFromMnemonic(mnemonic);
+    const emptyPass = deriveStealthKeypairFromMnemonic(mnemonic, "");
+    const withPass = deriveStealthKeypairFromMnemonic(mnemonic, "my-secret-passphrase");
+    const withOtherPass = deriveStealthKeypairFromMnemonic(mnemonic, "different-passphrase");
+
+    expect(emptyPass).toEqual(base);
+    expect(withPass.metaAddress).not.toEqual(base.metaAddress);
+    expect(withPass.scanPrivkeyHex).not.toEqual(base.scanPrivkeyHex);
+    expect(withPass.spendPrivkeyHex).not.toEqual(base.spendPrivkeyHex);
+    expect(withOtherPass.metaAddress).not.toEqual(withPass.metaAddress);
+  });
 });
