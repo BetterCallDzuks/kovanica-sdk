@@ -6,14 +6,13 @@
  * signing hash without any network or Node-only dependencies.
  */
 
-import { sha512 } from "@noble/hashes/sha2.js";
+import { ed25519 } from "@noble/curves/ed25519.js";
 import { encodeAddress } from "./address";
 import { CHAIN_IDS } from "./chains";
 import {
   type CallTxKind,
   bytesToHex,
   computeCallTransactionSigningHash,
-  concatBytes,
   hexToBytes,
 } from "./contracts";
 import { BincodeReader, KovanicaDecodeError } from "./decoders";
@@ -54,157 +53,10 @@ export interface DecodedSignedCallTransaction {
   wireSizeBytes: number;
 }
 
-// --- Pure-TypeScript RFC 8032 Ed25519 Verification ---
-
-const ED_P = 2n ** 255n - 19n;
-const ED_L = (1n << 252n) + 27742317777372353535851937790883648493n;
-const ED_P_MINUS_5_DIV_8 = (ED_P - 5n) / 8n;
-
-type ExtendedPoint = [bigint, bigint, bigint, bigint];
-
-function mod(a: bigint, m: bigint): bigint {
-  const r = a % m;
-  return r >= 0n ? r : r + m;
-}
-
-function modPow(base: bigint, exp: bigint, m: bigint): bigint {
-  let res = 1n;
-  let b = mod(base, m);
-  let e = exp;
-  while (e > 0n) {
-    if (e & 1n) res = (res * b) % m;
-    b = (b * b) % m;
-    e >>= 1n;
-  }
-  return res;
-}
-
-function modInverse(n: bigint, m: bigint): bigint {
-  return modPow(n, m - 2n, m);
-}
-
-const ED_D = mod(-121665n * modInverse(121666n, ED_P), ED_P);
-const ED_I = modPow(2n, (ED_P - 1n) / 4n, ED_P);
-
-function recoverBaseX(y: bigint): bigint {
-  const y2 = (y * y) % ED_P;
-  const u = mod(y2 - 1n, ED_P);
-  const v = (ED_D * y2 + 1n) % ED_P;
-  const uv = (u * modInverse(v, ED_P)) % ED_P;
-  let x = modPow(uv, (ED_P + 3n) / 8n, ED_P);
-  if (mod(x * x - uv, ED_P) !== 0n) {
-    x = (x * ED_I) % ED_P;
-  }
-  if ((x & 1n) !== 0n) {
-    x = ED_P - x;
-  }
-  return x;
-}
-
-const ED_BY = (4n * modInverse(5n, ED_P)) % ED_P;
-const ED_BX = recoverBaseX(ED_BY);
-const ED_B: ExtendedPoint = [ED_BX, ED_BY, 1n, (ED_BX * ED_BY) % ED_P];
-
-function pointAdd(p1: ExtendedPoint, p2: ExtendedPoint): ExtendedPoint {
-  const [X1, Y1, Z1, T1] = p1;
-  const [X2, Y2, Z2, T2] = p2;
-  const A = (mod(Y1 - X1, ED_P) * mod(Y2 - X2, ED_P)) % ED_P;
-  const B = ((Y1 + X1) * (Y2 + X2)) % ED_P;
-  const C = (2n * T1 * T2 * ED_D) % ED_P;
-  const D = (2n * Z1 * Z2) % ED_P;
-  const E = mod(B - A, ED_P);
-  const F = mod(D - C, ED_P);
-  const G = (D + C) % ED_P;
-  const H = (B + A) % ED_P;
-  return [(E * F) % ED_P, (G * H) % ED_P, (F * G) % ED_P, (E * H) % ED_P];
-}
-
-function pointDouble(p: ExtendedPoint): ExtendedPoint {
-  const [X1, Y1, Z1] = p;
-  const A = (X1 * X1) % ED_P;
-  const B = (Y1 * Y1) % ED_P;
-  const C = (2n * Z1 * Z1) % ED_P;
-  const D = mod(-A, ED_P);
-  const E = mod((X1 + Y1) * (X1 + Y1) - A - B, ED_P);
-  const G = (D + B) % ED_P;
-  const F = mod(G - C, ED_P);
-  const H = mod(D - B, ED_P);
-  return [(E * F) % ED_P, (G * H) % ED_P, (F * G) % ED_P, (E * H) % ED_P];
-}
-
-function scalarMult(k: bigint, pt: ExtendedPoint): ExtendedPoint {
-  let r: ExtendedPoint = [0n, 1n, 1n, 0n];
-  let base = pt;
-  let tempK = k;
-  while (tempK > 0n) {
-    if (tempK & 1n) r = pointAdd(r, base);
-    base = pointDouble(base);
-    tempK >>= 1n;
-  }
-  return r;
-}
-
-function pointEqual(p1: ExtendedPoint, p2: ExtendedPoint): boolean {
-  const [X1, Y1, Z1] = p1;
-  const [X2, Y2, Z2] = p2;
-  return (X1 * Z2) % ED_P === (X2 * Z1) % ED_P && (Y1 * Z2) % ED_P === (Y2 * Z1) % ED_P;
-}
-
-function bytesToBigintLE(bytes: Uint8Array): bigint {
-  let res = 0n;
-  for (let i = 0; i < bytes.length; i++) {
-    res |= BigInt(bytes[i]!) << BigInt(8 * i);
-  }
-  return res;
-}
-
-function decodePoint(bytes: Uint8Array): ExtendedPoint | null {
-  if (bytes.length !== 32) return null;
-
-  const signBit = (bytes[31]! & 0x80) !== 0 ? 1n : 0n;
-  let y = 0n;
-  for (let i = 0; i < 31; i++) {
-    y |= BigInt(bytes[i]!) << BigInt(8 * i);
-  }
-  y |= BigInt(bytes[31]! & 0x7f) << 248n;
-
-  if (y >= ED_P) return null;
-
-  const y2 = (y * y) % ED_P;
-  const u = mod(y2 - 1n, ED_P);
-  const v = (ED_D * y2 + 1n) % ED_P;
-
-  // RFC 8032 Section 5.1.3: x = (u * v^3) * (u * v^7)^((p - 5) / 8) mod p
-  const v2 = (v * v) % ED_P;
-  const v3 = (v2 * v) % ED_P;
-  const v7 = (((v3 * v3) % ED_P) * v) % ED_P;
-  const uv3 = (u * v3) % ED_P;
-  const uv7 = (u * v7) % ED_P;
-
-  let x = (uv3 * modPow(uv7, ED_P_MINUS_5_DIV_8, ED_P)) % ED_P;
-  const vx2 = (v * ((x * x) % ED_P)) % ED_P;
-
-  if (vx2 !== u) {
-    if (vx2 === mod(-u, ED_P)) {
-      x = (x * ED_I) % ED_P;
-    } else {
-      return null;
-    }
-  }
-
-  if (x === 0n && signBit === 1n) {
-    return null;
-  }
-
-  if ((x & 1n) !== signBit) {
-    x = ED_P - x;
-  }
-
-  return [x, y, 1n, (x * y) % ED_P];
-}
+// --- RFC 8032 Ed25519 Verification (via @noble/curves) ---
 
 /**
- * Pure TypeScript RFC 8032 Ed25519 signature verification.
+ * RFC 8032 Ed25519 signature verification backed by `@noble/curves`.
  * Never throws on malformed keys or signatures; returns `false` on any invalid input.
  */
 export function verifyEd25519(
@@ -223,27 +75,7 @@ export function verifyEd25519(
     if (signature.length !== 64 || publicKey.length !== 32) {
       return false;
     }
-
-    const rBytes = signature.subarray(0, 32);
-    const sBytes = signature.subarray(32, 64);
-
-    const s = bytesToBigintLE(sBytes);
-    if (s >= ED_L) {
-      return false;
-    }
-
-    const A = decodePoint(publicKey);
-    if (!A) return false;
-
-    const R = decodePoint(rBytes);
-    if (!R) return false;
-
-    const kHash = sha512(concatBytes([rBytes, publicKey, message]));
-    const k = bytesToBigintLE(kHash) % ED_L;
-
-    const lhs = scalarMult(s, ED_B);
-    const rhs = pointAdd(R, scalarMult(k, A));
-    return pointEqual(lhs, rhs);
+    return ed25519.verify(signature, message, publicKey, { zip215: false });
   } catch {
     return false;
   }
