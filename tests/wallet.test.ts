@@ -4,6 +4,7 @@ import {
   DEV_COIN_TYPE,
   HARDENED_OFFSET,
   KOVANICA_COIN_TYPE,
+  KovanicaWallet,
   LEGACY_COIN_TYPE,
   TESTNET_ADDRESS_PREFIX,
   addressFromSeed,
