@@ -33,6 +33,11 @@ describe("chains configuration", () => {
     expect(mainnet?.ghostdagK).toBe(5);
     expect(mainnet?.networkTag).toBe("1-f35df34c92001436");
     expect(mainnet?.allowsLegacyAddress).toBe(false);
+    expect(mainnet?.publicRpcUrl).toBe("https://rpc.kovanica.online/rpc");
+    expect(mainnet?.dnsSeeds).toEqual([
+      "mainnet.kovanica.online:8000",
+      "seed.kovanica.online:8000",
+    ]);
 
     const devnet = getChainConfig(CHAIN_IDS.DEVNET);
     expect(devnet).toBeDefined();
@@ -50,6 +55,11 @@ describe("chains configuration", () => {
     expect(testnet?.ghostdagK).toBe(5);
     expect(testnet?.networkTag).toBe("2-24cdb5fadd98b207");
     expect(testnet?.allowsLegacyAddress).toBe(false);
+    expect(testnet?.publicRpcUrl).toBe("https://rpc-testnet.kovanica.online/rpc");
+    expect(testnet?.dnsSeeds).toEqual([
+      "testnet.kovanica.online:8000",
+      "seed.kovanica.online:8000",
+    ]);
   });
 
   it("accurately reports legacy address allowance", () => {

@@ -31,6 +31,10 @@ export interface ChainConfig {
   allowsLegacyAddress: boolean;
   /** Suggested local / developer endpoint. */
   defaultRpcUrl?: string;
+  /** Canonical public HTTPS JSON-RPC endpoint when available. */
+  publicRpcUrl?: string;
+  /** Canonical DNS-only P2P bootstrap seeds (`host:port`, grey-cloud A records). */
+  dnsSeeds?: readonly string[];
   description: string;
 }
 
@@ -45,6 +49,8 @@ export const KNOWN_CHAINS: Record<number, ChainConfig> = {
     ghostdagK: 5,
     networkTag: NETWORK_TAGS.MAINNET,
     allowsLegacyAddress: false,
+    publicRpcUrl: "https://rpc.kovanica.online/rpc",
+    dnsSeeds: ["mainnet.kovanica.online:8000", "seed.kovanica.online:8000"],
     description:
       "Kovanica Mainnet (Hybrid PoW + GHOSTDAG, KovanicaHash, target 4s, K=5, network tag 1-f35df34c92001436). Strict PRO-21 base32 addresses only.",
   },
@@ -59,6 +65,8 @@ export const KNOWN_CHAINS: Record<number, ChainConfig> = {
     networkTag: NETWORK_TAGS.TESTNET,
     allowsLegacyAddress: false,
     defaultRpcUrl: "http://127.0.0.1:8545/rpc",
+    publicRpcUrl: "https://rpc-testnet.kovanica.online/rpc",
+    dnsSeeds: ["testnet.kovanica.online:8000", "seed.kovanica.online:8000"],
     description:
       "Kovanica Testnet (Hybrid PoW + GHOSTDAG, KovanicaHash, target 4s, K=5, network tag 2-24cdb5fadd98b207). Strict PRO-21 base32 addresses only.",
   },
