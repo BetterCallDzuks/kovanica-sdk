@@ -12,6 +12,7 @@
 import { hmac } from "@noble/hashes/hmac.js";
 import { pbkdf2 } from "@noble/hashes/pbkdf2.js";
 import { sha512 } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import { ADDRESS_PREFIX, TESTNET_ADDRESS_PREFIX, encodeAddress } from "./address";
 import { inspectAddress } from "./address-inspect";
 import { CHAIN_IDS, getChainConfig } from "./chains";
@@ -384,12 +385,15 @@ export function wipe(bytes: Uint8Array): void {
 export function bip39Seed(phrase: string, passphrase = ""): Uint8Array {
   const normPhrase = phrase.normalize("NFKD").trim().replace(/\s+/g, " ");
   const normPass = ("mnemonic" + passphrase).normalize("NFKD");
-  return pbkdf2(
-    sha512,
-    new TextEncoder().encode(normPhrase),
-    new TextEncoder().encode(normPass),
-    { c: 2048, dkLen: 64 },
-  );
+  const encoder = new TextEncoder();
+  const phraseBytes = encoder.encode(normPhrase);
+  const passBytes = encoder.encode(normPass);
+  try {
+    return pbkdf2(sha512, phraseBytes, passBytes, { c: 2048, dkLen: 64 });
+  } finally {
+    wipe(phraseBytes);
+    wipe(passBytes);
+  }
 }
 
 /**
@@ -402,10 +406,14 @@ export function masterFromSeed(seed: Uint8Array): Slip10Node {
     );
   }
   const digest = hmac(sha512, ED25519_KEY, seed);
-  return {
-    key: digest.slice(0, 32),
-    chainCode: digest.slice(32, 64),
-  };
+  try {
+    return {
+      key: digest.slice(0, 32),
+      chainCode: digest.slice(32, 64),
+    };
+  } finally {
+    wipe(digest);
+  }
 }
 
 /**
@@ -426,13 +434,17 @@ export function deriveHardened(parent: Slip10Node, index: number): Slip10Node {
   data.set(parent.key, 1);
   new DataView(data.buffer).setUint32(33, index, false);
 
-  const digest = hmac(sha512, parent.chainCode, data);
-  wipe(data);
-
-  return {
-    key: digest.slice(0, 32),
-    chainCode: digest.slice(32, 64),
-  };
+  let digest: Uint8Array | undefined;
+  try {
+    digest = hmac(sha512, parent.chainCode, data);
+    return {
+      key: digest.slice(0, 32),
+      chainCode: digest.slice(32, 64),
+    };
+  } finally {
+    wipe(data);
+    if (digest) wipe(digest);
+  }
 }
 
 /**
@@ -456,30 +468,35 @@ export function derivePath(master: Slip10Node, path: string): Slip10Node {
     chainCode: new Uint8Array(master.chainCode),
   };
 
-  for (let i = startIdx; i < segments.length; i++) {
-    const seg = segments[i];
-    const isHardened = seg.endsWith("'") || seg.endsWith("h") || seg.endsWith("H");
-    if (!isHardened) {
-      throw new Error(
-        `SLIP-0010 Ed25519 strictly requires hardened path segments: '${seg}' is not hardened`,
-      );
+  try {
+    for (let i = startIdx; i < segments.length; i++) {
+      const seg = segments[i];
+      const isHardened = seg.endsWith("'") || seg.endsWith("h") || seg.endsWith("H");
+      if (!isHardened) {
+        throw new Error(
+          `SLIP-0010 Ed25519 strictly requires hardened path segments: '${seg}' is not hardened`,
+        );
+      }
+      const numStr = seg.slice(0, -1);
+      const rawIdx = Number.parseInt(numStr, 10);
+      if (!Number.isInteger(rawIdx) || rawIdx < 0) {
+        throw new Error(`Invalid segment index '${numStr}'`);
+      }
+      if (rawIdx >= HARDENED_OFFSET) {
+        throw new Error(`Segment index '${rawIdx}' already exceeds hardened offset`);
+      }
+      const hardenedIdx = rawIdx + HARDENED_OFFSET;
+      const next = deriveHardened(current, hardenedIdx);
+      wipe(current.key);
+      wipe(current.chainCode);
+      current = next;
     }
-    const numStr = seg.slice(0, -1);
-    const rawIdx = Number.parseInt(numStr, 10);
-    if (!Number.isInteger(rawIdx) || rawIdx < 0) {
-      throw new Error(`Invalid segment index '${numStr}'`);
-    }
-    if (rawIdx >= HARDENED_OFFSET) {
-      throw new Error(`Segment index '${rawIdx}' already exceeds hardened offset`);
-    }
-    const hardenedIdx = rawIdx + HARDENED_OFFSET;
-    const next = deriveHardened(current, hardenedIdx);
+    return current;
+  } catch (err) {
     wipe(current.key);
     wipe(current.chainCode);
-    current = next;
+    throw err;
   }
-
-  return current;
 }
 
 /**
@@ -504,10 +521,10 @@ export function deriveBip44(
   index = 0,
   coinType = KOVANICA_COIN_TYPE,
 ): Slip10Node {
-  for (const step of [account, change, index]) {
+  for (const step of [coinType, account, change, index]) {
     if (!Number.isInteger(step) || step < 0 || step >= HARDENED_OFFSET) {
       throw new Error(
-        `account, change, and index must be unhardened indices (< 0x8000_0000), got ${step}`,
+        `coinType, account, change, and index must be unhardened indices (< 0x8000_0000), got ${step}`,
       );
     }
   }
@@ -515,14 +532,19 @@ export function deriveBip44(
   let node = masterFromSeed(seed64);
   const steps = [BIP44_PURPOSE, coinType, account, change, index];
 
-  for (const step of steps) {
-    const next = deriveHardened(node, step + HARDENED_OFFSET);
+  try {
+    for (const step of steps) {
+      const next = deriveHardened(node, step + HARDENED_OFFSET);
+      wipe(node.key);
+      wipe(node.chainCode);
+      node = next;
+    }
+    return node;
+  } catch (err) {
     wipe(node.key);
     wipe(node.chainCode);
-    node = next;
+    throw err;
   }
-
-  return node;
 }
 
 // --- Pure JS Ed25519 Curve Math for Point Multiplication ---
@@ -613,32 +635,36 @@ export function getPublicKey(secretKey: Uint8Array): Uint8Array {
   }
   const hash = sha512(secretKey);
   const clamped = new Uint8Array(hash.slice(0, 32));
-  clamped[0] &= 248;
-  clamped[31] &= 127;
-  clamped[31] |= 64;
+  try {
+    clamped[0] &= 248;
+    clamped[31] &= 127;
+    clamped[31] |= 64;
 
-  let scalar = 0n;
-  for (let i = 0; i < 32; i++) {
-    scalar |= BigInt(clamped[i]!) << BigInt(8 * i);
+    let scalar = 0n;
+    for (let i = 0; i < 32; i++) {
+      scalar |= BigInt(clamped[i]!) << BigInt(8 * i);
+    }
+
+    const [X, Y, Z] = scalarMult(scalar, B);
+    const zInv = modInverse(Z, P);
+    const x = (X * zInv) % P;
+    const y = (Y * zInv) % P;
+
+    const pub = new Uint8Array(32);
+    let tempY = y;
+    for (let i = 0; i < 32; i++) {
+      pub[i] = Number(tempY & 0xffn);
+      tempY >>= 8n;
+    }
+    if (x & 1n) {
+      pub[31]! |= 0x80;
+    }
+
+    return pub;
+  } finally {
+    wipe(clamped);
+    wipe(hash);
   }
-
-  const [X, Y, Z] = scalarMult(scalar, B);
-  const zInv = modInverse(Z, P);
-  const x = (X * zInv) % P;
-  const y = (Y * zInv) % P;
-
-  const pub = new Uint8Array(32);
-  let tempY = y;
-  for (let i = 0; i < 32; i++) {
-    pub[i] = Number(tempY & 0xffn);
-    tempY >>= 8n;
-  }
-  if (x & 1n) {
-    pub[31]! |= 0x80;
-  }
-
-  wipe(clamped);
-  return pub;
 }
 
 /**
@@ -683,6 +709,14 @@ export class KovanicaWallet {
       throw new Error(`Secret key must be 32 bytes, got ${secretKey.length}`);
     }
     this.secretKey = new Uint8Array(secretKey);
+    // Keep `secretKey` accessible to SDK callers while preventing accidental
+    // serialization via JSON.stringify / Object.keys / console dumps.
+    Object.defineProperty(this, "secretKey", {
+      value: this.secretKey,
+      writable: false,
+      enumerable: false,
+      configurable: false,
+    });
     this.publicKey = getPublicKey(this.secretKey);
     this.chainId = options.chainId ?? CHAIN_IDS.MAINNET;
     this.address = encodeAddress(
@@ -690,6 +724,20 @@ export class KovanicaWallet {
       this.chainId === CHAIN_IDS.TESTNET ? TESTNET_ADDRESS_PREFIX : ADDRESS_PREFIX,
     );
     this.client = options.client;
+  }
+
+  /** Zeroize the in-memory private key buffer when the wallet is no longer needed. */
+  wipe(): void {
+    wipe(this.secretKey);
+  }
+
+  /** Redact secret material during JSON serialization. */
+  toJSON(): { address: string; chainId: number; publicKey: string } {
+    return {
+      address: this.address,
+      chainId: this.chainId,
+      publicKey: bytesToHex(this.publicKey),
+    };
   }
 
   static fromSeed(
@@ -701,9 +749,12 @@ export class KovanicaWallet {
     options: { chainId?: number; client?: KovanicaClient } = {},
   ): KovanicaWallet {
     const node = deriveBip44(seed64, account, change, index, coinType);
-    const wallet = new KovanicaWallet(node.key, options);
-    wipe(node.chainCode);
-    return wallet;
+    try {
+      return new KovanicaWallet(node.key, options);
+    } finally {
+      wipe(node.key);
+      wipe(node.chainCode);
+    }
   }
 
   static fromMnemonic(
@@ -716,9 +767,11 @@ export class KovanicaWallet {
     options: { chainId?: number; client?: KovanicaClient } = {},
   ): KovanicaWallet {
     const seed = bip39Seed(mnemonic, passphrase);
-    const wallet = KovanicaWallet.fromSeed(seed, account, change, index, coinType, options);
-    wipe(seed);
-    return wallet;
+    try {
+      return KovanicaWallet.fromSeed(seed, account, change, index, coinType, options);
+    } finally {
+      wipe(seed);
+    }
   }
 
   /**

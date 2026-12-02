@@ -4,6 +4,7 @@ import {
   DEV_COIN_TYPE,
   HARDENED_OFFSET,
   KOVANICA_COIN_TYPE,
+  KovanicaWallet,
   LEGACY_COIN_TYPE,
   TESTNET_ADDRESS_PREFIX,
   addressFromSeed,
@@ -186,5 +187,16 @@ describe("SLIP-0010 HD Key Derivation (Ed25519)", () => {
     expect(() => parseAddressForChain(testnetAddr, CHAIN_IDS.MAINNET)).toThrow();
     expect(isValidAddress(testnetAddr, CHAIN_IDS.MAINNET)).toBe(false);
     expect(isValidAddress(testnetAddr, CHAIN_IDS.TESTNET)).toBe(true);
+  });
+
+  it("hides secretKey from JSON serialization and supports explicit wipe()", () => {
+    const rawKey = new Uint8Array(32).fill(0x42);
+    const wallet = new KovanicaWallet(rawKey, { chainId: CHAIN_IDS.TESTNET });
+    expect(Object.keys(wallet)).not.toContain("secretKey");
+    const serialized = JSON.stringify(wallet);
+    expect(serialized).not.toContain("secretKey");
+    expect(serialized).not.toContain("42424242");
+    wallet.wipe();
+    expect(Array.from(wallet.secretKey).every((b) => b === 0)).toBe(true);
   });
 });
