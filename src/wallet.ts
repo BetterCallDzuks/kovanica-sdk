@@ -9,6 +9,7 @@
  * - Canonical Kovanica BIP-44 path: m/44'/3007'/<account>'/<change>'/<index>'
  */
 
+import { ed25519 } from "@noble/curves/ed25519.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { pbkdf2 } from "@noble/hashes/pbkdf2.js";
 import { sha512 } from "@noble/hashes/sha2.js";
@@ -547,83 +548,7 @@ export function deriveBip44(
   }
 }
 
-// --- Pure JS Ed25519 Curve Math for Point Multiplication ---
-
-const P = 2n ** 255n - 19n;
-const d = (-121665n * modInverse(121666n, P)) % P;
-const d_mod = (d + P) % P;
-const I = modPow(2n, (P - 1n) / 4n, P);
-
-function modPow(base: bigint, exp: bigint, mod: bigint): bigint {
-  let res = 1n;
-  base = base % mod;
-  while (exp > 0n) {
-    if (exp % 2n === 1n) res = (res * base) % mod;
-    base = (base * base) % mod;
-    exp /= 2n;
-  }
-  return res;
-}
-
-function modInverse(n: bigint, m: bigint): bigint {
-  return modPow(n, m - 2n, m);
-}
-
-function recoverX(y: bigint): bigint {
-  const y2 = (y * y) % P;
-  const u = (y2 - 1n + P) % P;
-  const v = (d_mod * y2 + 1n) % P;
-  let x = (u * modInverse(v, P)) % P;
-  x = modPow(x, (P + 3n) / 8n, P);
-  if ((x * x - u * modInverse(v, P)) % P !== 0n) {
-    x = (x * I) % P;
-  }
-  if (x % 2n !== 0n) x = P - x;
-  return x;
-}
-
-const By = (4n * modInverse(5n, P)) % P;
-const Bx = recoverX(By);
-type ExtendedPoint = [bigint, bigint, bigint, bigint];
-const B: ExtendedPoint = [Bx, By, 1n, (Bx * By) % P];
-
-function pointAdd(p1: ExtendedPoint, p2: ExtendedPoint): ExtendedPoint {
-  const [X1, Y1, Z1, T1] = p1;
-  const [X2, Y2, Z2, T2] = p2;
-  const A = ((Y1 - X1 + P) * (Y2 - X2 + P)) % P;
-  const B_coord = ((Y1 + X1) * (Y2 + X2)) % P;
-  const C = (2n * T1 * T2 * d_mod) % P;
-  const D = (2n * Z1 * Z2) % P;
-  const E = (B_coord - A + P) % P;
-  const F = (D - C + P) % P;
-  const G = (D + C) % P;
-  const H = (B_coord + A) % P;
-  return [(E * F) % P, (G * H) % P, (F * G) % P, (E * H) % P];
-}
-
-function pointDouble(p: ExtendedPoint): ExtendedPoint {
-  const [X1, Y1, Z1] = p;
-  const A = (X1 * X1) % P;
-  const B_coord = (Y1 * Y1) % P;
-  const C = (2n * Z1 * Z1) % P;
-  const D = (P - A) % P;
-  const E = ((X1 + Y1) * (X1 + Y1) - A - B_coord + 2n * P) % P;
-  const G = (D + B_coord) % P;
-  const F = (G - C + P) % P;
-  const H = (D - B_coord + P) % P;
-  return [(E * F) % P, (G * H) % P, (F * G) % P, (E * H) % P];
-}
-
-function scalarMult(k: bigint, pt: ExtendedPoint): ExtendedPoint {
-  let r: ExtendedPoint = [0n, 1n, 1n, 0n];
-  let base = pt;
-  while (k > 0n) {
-    if (k & 1n) r = pointAdd(r, base);
-    base = pointDouble(base);
-    k >>= 1n;
-  }
-  return r;
-}
+// --- Ed25519 Public Key Derivation (constant-time via @noble/curves) ---
 
 /**
  * Computes the 32-byte Ed25519 public key from a 32-byte secret key seed.
@@ -633,38 +558,7 @@ export function getPublicKey(secretKey: Uint8Array): Uint8Array {
   if (secretKey.length !== 32) {
     throw new Error(`Secret key must be 32 bytes, got ${secretKey.length}`);
   }
-  const hash = sha512(secretKey);
-  const clamped = new Uint8Array(hash.slice(0, 32));
-  try {
-    clamped[0] &= 248;
-    clamped[31] &= 127;
-    clamped[31] |= 64;
-
-    let scalar = 0n;
-    for (let i = 0; i < 32; i++) {
-      scalar |= BigInt(clamped[i]!) << BigInt(8 * i);
-    }
-
-    const [X, Y, Z] = scalarMult(scalar, B);
-    const zInv = modInverse(Z, P);
-    const x = (X * zInv) % P;
-    const y = (Y * zInv) % P;
-
-    const pub = new Uint8Array(32);
-    let tempY = y;
-    for (let i = 0; i < 32; i++) {
-      pub[i] = Number(tempY & 0xffn);
-      tempY >>= 8n;
-    }
-    if (x & 1n) {
-      pub[31]! |= 0x80;
-    }
-
-    return pub;
-  } finally {
-    wipe(clamped);
-    wipe(hash);
-  }
+  return ed25519.getPublicKey(secretKey);
 }
 
 /**

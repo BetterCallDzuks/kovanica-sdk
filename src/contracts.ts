@@ -3,8 +3,8 @@
  * Verified against crates/kovanica-execution/src/call_args.rs (PR #302, #305) and kovanica-playground (PR #21).
  */
 
+import { ed25519 } from "@noble/curves/ed25519.js";
 import { blake3 } from "@noble/hashes/blake3.js";
-import { sha512 } from "@noble/hashes/sha2.js";
 import { decodeAddress, encodeAddress } from "./address";
 import { CHAIN_IDS } from "./chains";
 import { KovanicaDecodeError } from "./decoders";
@@ -607,149 +607,16 @@ export function computeCallTransactionSigningHash(
   return blake3(preimage, { key: TX_KEY });
 }
 
-// --- Pure JS Ed25519 Signing Implementation ---
-
-const ED_P = 2n ** 255n - 19n;
-const ED_L = (1n << 252n) + 27742317777372353535851937790883648493n;
-
-function modPow(base: bigint, exp: bigint, mod: bigint): bigint {
-  let res = 1n;
-  base = base % mod;
-  while (exp > 0n) {
-    if (exp % 2n === 1n) res = (res * base) % mod;
-    base = (base * base) % mod;
-    exp /= 2n;
-  }
-  return res;
-}
-
-function modInverse(n: bigint, m: bigint): bigint {
-  return modPow(n, m - 2n, m);
-}
-
-const ed_d = (-121665n * modInverse(121666n, ED_P)) % ED_P;
-const ed_d_mod = (ed_d + ED_P) % ED_P;
-const ed_I = modPow(2n, (ED_P - 1n) / 4n, ED_P);
-
-function recoverX(y: bigint): bigint {
-  const y2 = (y * y) % ED_P;
-  const u = (y2 - 1n + ED_P) % ED_P;
-  const v = (ed_d_mod * y2 + 1n) % ED_P;
-  let x = (u * modInverse(v, ED_P)) % ED_P;
-  x = modPow(x, (ED_P + 3n) / 8n, ED_P);
-  if ((x * x - u * modInverse(v, ED_P)) % ED_P !== 0n) {
-    x = (x * ed_I) % ED_P;
-  }
-  if (x % 2n !== 0n) x = ED_P - x;
-  return x;
-}
-
-const ed_By = (4n * modInverse(5n, ED_P)) % ED_P;
-const ed_Bx = recoverX(ed_By);
-type ExtendedPoint = [bigint, bigint, bigint, bigint];
-const ed_B: ExtendedPoint = [ed_Bx, ed_By, 1n, (ed_Bx * ed_By) % ED_P];
-
-function pointAdd(p1: ExtendedPoint, p2: ExtendedPoint): ExtendedPoint {
-  const [X1, Y1, Z1, T1] = p1;
-  const [X2, Y2, Z2, T2] = p2;
-  const A = ((Y1 - X1 + ED_P) * (Y2 - X2 + ED_P)) % ED_P;
-  const B_coord = ((Y1 + X1) * (Y2 + X2)) % ED_P;
-  const C = (2n * T1 * T2 * ed_d_mod) % ED_P;
-  const D = (2n * Z1 * Z2) % ED_P;
-  const E = (B_coord - A + ED_P) % ED_P;
-  const F = (D - C + ED_P) % ED_P;
-  const G = (D + C) % ED_P;
-  const H = (B_coord + A) % ED_P;
-  return [(E * F) % ED_P, (G * H) % ED_P, (F * G) % ED_P, (E * H) % ED_P];
-}
-
-function pointDouble(p: ExtendedPoint): ExtendedPoint {
-  const [X1, Y1, Z1] = p;
-  const A = (X1 * X1) % ED_P;
-  const B_coord = (Y1 * Y1) % ED_P;
-  const C = (2n * Z1 * Z1) % ED_P;
-  const D = (ED_P - A) % ED_P;
-  const E = ((X1 + Y1) * (X1 + Y1) - A - B_coord + 2n * ED_P) % ED_P;
-  const G = (D + B_coord) % ED_P;
-  const F = (G - C + ED_P) % ED_P;
-  const H = (D - B_coord + ED_P) % ED_P;
-  return [(E * F) % ED_P, (G * H) % ED_P, (F * G) % ED_P, (E * H) % ED_P];
-}
-
-function scalarMult(k: bigint, pt: ExtendedPoint): ExtendedPoint {
-  let r: ExtendedPoint = [0n, 1n, 1n, 0n];
-  let base = pt;
-  let tempK = k;
-  while (tempK > 0n) {
-    if (tempK & 1n) r = pointAdd(r, base);
-    base = pointDouble(base);
-    tempK >>= 1n;
-  }
-  return r;
-}
-
-function pointToBytes(pt: ExtendedPoint): Uint8Array {
-  const [X, Y, Z] = pt;
-  const zInv = modInverse(Z, ED_P);
-  const x = (X * zInv) % ED_P;
-  const y = (Y * zInv) % ED_P;
-  const pub = new Uint8Array(32);
-  let tempY = y;
-  for (let i = 0; i < 32; i++) {
-    pub[i] = Number(tempY & 0xffn);
-    tempY >>= 8n;
-  }
-  if (x & 1n) {
-    pub[31]! |= 0x80;
-  }
-  return pub;
-}
-
-function bytesToBigintLE(bytes: Uint8Array): bigint {
-  let res = 0n;
-  for (let i = 0; i < bytes.length; i++) {
-    res |= BigInt(bytes[i]!) << BigInt(8 * i);
-  }
-  return res;
-}
-
-function bigintToBytesLE(num: bigint, len = 32): Uint8Array {
-  const out = new Uint8Array(len);
-  let temp = num;
-  for (let i = 0; i < len; i++) {
-    out[i] = Number(temp & 0xffn);
-    temp >>= 8n;
-  }
-  return out;
-}
+// --- Ed25519 Signing Implementation (constant-time via @noble/curves) ---
 
 /**
- * Pure TypeScript Ed25519 signature computation adhering to RFC 8032.
+ * RFC 8032 Ed25519 signature computation backed by audited constant-time `@noble/curves`.
  */
 export function signEd25519(message: Uint8Array, secretKey: Uint8Array): Uint8Array {
   if (secretKey.length !== 32) {
     throw new Error(`Secret key must be 32 bytes, got ${secretKey.length}`);
   }
-  const hash = sha512(secretKey);
-  const clamped = new Uint8Array(hash.slice(0, 32));
-  clamped[0] &= 248;
-  clamped[31] &= 127;
-  clamped[31] |= 64;
-
-  const a = bytesToBigintLE(clamped);
-  const A = pointToBytes(scalarMult(a, ed_B));
-  const prefix = hash.slice(32, 64);
-
-  const rHash = sha512(concatBytes([prefix, message]));
-  const r = bytesToBigintLE(rHash) % ED_L;
-  const R = pointToBytes(scalarMult(r, ed_B));
-
-  const kHash = sha512(concatBytes([R, A, message]));
-  const k = bytesToBigintLE(kHash) % ED_L;
-  const s = (r + k * a) % ED_L;
-
-  clamped.fill(0);
-  return concatBytes([R, bigintToBytesLE(s, 32)]);
+  return ed25519.sign(message, secretKey);
 }
 
 /**

@@ -16,6 +16,7 @@
  * - Browser-safe: zero Node.js built-in dependencies.
  */
 
+import { ed25519 } from "@noble/curves/ed25519.js";
 import { blake3 } from "@noble/hashes/blake3.js";
 import { sha512 } from "@noble/hashes/sha2.js";
 import {
@@ -136,179 +137,31 @@ export interface StealthSignature {
   publicKeyHex: string;
 }
 
-// --- Pure-TypeScript Ed25519 Curve Arithmetic ---------------------------------
+// --- Ed25519 Curve Arithmetic (constant-time via @noble/curves) ---------------
 
-const ED_P = 2n ** 255n - 19n;
-const ED_L = (1n << 252n) + 27742317777372353535851937790883648493n;
-const ED_P_MINUS_5_DIV_8 = (ED_P - 5n) / 8n;
-
-type ExtendedPoint = [bigint, bigint, bigint, bigint];
+const ED_L = ed25519.Point.Fn.ORDER;
+const ED_B = ed25519.Point.BASE;
+type ExtendedPoint = typeof ed25519.Point.BASE;
 
 function mod(a: bigint, m: bigint): bigint {
   const r = a % m;
   return r >= 0n ? r : r + m;
 }
 
-function modPow(base: bigint, exp: bigint, m: bigint): bigint {
-  let res = 1n;
-  let b = mod(base, m);
-  let e = exp;
-  while (e > 0n) {
-    if (e & 1n) res = (res * b) % m;
-    b = (b * b) % m;
-    e >>= 1n;
-  }
-  return res;
-}
-
-function modInverse(n: bigint, m: bigint): bigint {
-  return modPow(n, m - 2n, m);
-}
-
-const ED_D = mod(-121665n * modInverse(121666n, ED_P), ED_P);
-const ED_I = modPow(2n, (ED_P - 1n) / 4n, ED_P);
-
-function recoverBaseX(y: bigint): bigint {
-  const y2 = (y * y) % ED_P;
-  const u = mod(y2 - 1n, ED_P);
-  const v = (ED_D * y2 + 1n) % ED_P;
-  const uv = (u * modInverse(v, ED_P)) % ED_P;
-  let x = modPow(uv, (ED_P + 3n) / 8n, ED_P);
-  if (mod(x * x - uv, ED_P) !== 0n) {
-    x = (x * ED_I) % ED_P;
-  }
-  if ((x & 1n) !== 0n) {
-    x = ED_P - x;
-  }
-  return x;
-}
-
-const ED_BY = (4n * modInverse(5n, ED_P)) % ED_P;
-const ED_BX = recoverBaseX(ED_BY);
-const ED_B: ExtendedPoint = [ED_BX, ED_BY, 1n, (ED_BX * ED_BY) % ED_P];
-
 function pointAdd(p1: ExtendedPoint, p2: ExtendedPoint): ExtendedPoint {
-  const [X1, Y1, Z1, T1] = p1;
-  const [X2, Y2, Z2, T2] = p2;
-  const A = (mod(Y1 - X1, ED_P) * mod(Y2 - X2, ED_P)) % ED_P;
-  const B = ((Y1 + X1) * (Y2 + X2)) % ED_P;
-  const C = (2n * T1 * T2 * ED_D) % ED_P;
-  const D = (2n * Z1 * Z2) % ED_P;
-  const E = mod(B - A, ED_P);
-  const F = mod(D - C, ED_P);
-  const G = (D + C) % ED_P;
-  const H = (B + A) % ED_P;
-  return [(E * F) % ED_P, (G * H) % ED_P, (F * G) % ED_P, (E * H) % ED_P];
-}
-
-function pointDouble(p: ExtendedPoint): ExtendedPoint {
-  const [X1, Y1, Z1] = p;
-  const A = (X1 * X1) % ED_P;
-  const B = (Y1 * Y1) % ED_P;
-  const C = (2n * Z1 * Z1) % ED_P;
-  const D = mod(-A, ED_P);
-  const E = mod((X1 + Y1) * (X1 + Y1) - A - B, ED_P);
-  const G = (D + B) % ED_P;
-  const F = mod(G - C, ED_P);
-  const H = mod(D - B, ED_P);
-  return [(E * F) % ED_P, (G * H) % ED_P, (F * G) % ED_P, (E * H) % ED_P];
+  return p1.add(p2);
 }
 
 function scalarMult(k: bigint, pt: ExtendedPoint): ExtendedPoint {
-  let r: ExtendedPoint = [0n, 1n, 1n, 0n];
-  let base = pt;
-  let tempK = k;
-  while (tempK > 0n) {
-    if (tempK & 1n) r = pointAdd(r, base);
-    base = pointDouble(base);
-    tempK >>= 1n;
-  }
-  return r;
-}
-
-function isIdentity(pt: ExtendedPoint): boolean {
-  const [X, Y, Z] = pt;
-  return mod(X, ED_P) === 0n && mod(Y - Z, ED_P) === 0n;
-}
-
-function isSmallOrder(pt: ExtendedPoint): boolean {
-  // Cofactor of Ed25519 is 8; small-order points satisfy 8 * P == O.
-  const p8 = pointDouble(pointDouble(pointDouble(pt)));
-  return isIdentity(p8);
-}
-
-function isPrimeOrder(pt: ExtendedPoint): boolean {
-  // Rejects mixed-order points (P_prime + Q where Q is in the 8-torsion subgroup),
-  // preventing 3-bit small-subgroup key leakage in ECDH without altering valid
-  // prime-order shared secrets.
-  return isIdentity(scalarMult(ED_L, pt));
-}
-
-function decodePoint(bytes: Uint8Array): ExtendedPoint | null {
-  if (bytes.length !== 32) return null;
-
-  const signBit = (bytes[31]! & 0x80) !== 0 ? 1n : 0n;
-  let y = 0n;
-  for (let i = 0; i < 31; i += 1) {
-    y |= BigInt(bytes[i]!) << BigInt(8 * i);
-  }
-  y |= BigInt(bytes[31]! & 0x7f) << 248n;
-
-  if (y >= ED_P) return null;
-
-  const y2 = (y * y) % ED_P;
-  const u = mod(y2 - 1n, ED_P);
-  const v = (ED_D * y2 + 1n) % ED_P;
-
-  // RFC 8032 Section 5.1.3: x = (u * v^3) * (u * v^7)^((p - 5) / 8) mod p
-  const v2 = (v * v) % ED_P;
-  const v3 = (v2 * v) % ED_P;
-  const v7 = (((v3 * v3) % ED_P) * v) % ED_P;
-  const uv3 = (u * v3) % ED_P;
-  const uv7 = (u * v7) % ED_P;
-
-  let x = (uv3 * modPow(uv7, ED_P_MINUS_5_DIV_8, ED_P)) % ED_P;
-  const vx2 = (v * ((x * x) % ED_P)) % ED_P;
-
-  if (vx2 !== u) {
-    if (vx2 === mod(-u, ED_P)) {
-      x = (x * ED_I) % ED_P;
-    } else {
-      return null;
-    }
-  }
-
-  if (x === 0n && signBit === 1n) {
-    return null;
-  }
-
-  if ((x & 1n) !== signBit) {
-    x = ED_P - x;
-  }
-
-  return [x, y, 1n, (x * y) % ED_P];
+  return pt.multiply(k);
 }
 
 function pointToBytes(pt: ExtendedPoint): Uint8Array {
-  const [X, Y, Z] = pt;
-  const zInv = modInverse(Z, ED_P);
-  const x = mod(X * zInv, ED_P);
-  const y = mod(Y * zInv, ED_P);
-
-  const out = new Uint8Array(32);
-  let tempY = y;
-  for (let i = 0; i < 32; i += 1) {
-    out[i] = Number(tempY & 0xffn);
-    tempY >>= 8n;
-  }
-  if ((x & 1n) !== 0n) {
-    out[31]! |= 0x80;
-  }
-  return out;
+  return pt.toBytes();
 }
 
 function pointToHex(pt: ExtendedPoint): string {
-  return bytesToHex(pointToBytes(pt));
+  return bytesToHex(pt.toBytes());
 }
 
 // --- Low-level Byte & Scalar Helpers ------------------------------------------
@@ -341,7 +194,9 @@ function parseScalarHex(hex: string, label: string): bigint {
   if (!/^[0-9a-f]{64}$/.test(clean)) {
     throw new Error(`${label} must be 64 hex characters (32 bytes)`);
   }
-  const s = bytesToBigintLE(hexToBytes(clean)) % ED_L;
+  const raw = hexToBytes(clean);
+  const s = bytesToBigintLE(raw) % ED_L;
+  raw.fill(0);
   if (s === 0n) {
     throw new Error(`${label} scalar cannot be zero`);
   }
@@ -353,11 +208,17 @@ function parseValidPoint(hex: string, label: string): ExtendedPoint {
   if (!/^[0-9a-f]{64}$/.test(clean)) {
     throw new Error(`${label} must be a 64-char hex Ed25519 public key`);
   }
-  const pt = decodePoint(hexToBytes(clean));
-  if (!pt || isIdentity(pt) || isSmallOrder(pt)) {
+  let pt: ExtendedPoint;
+  try {
+    // Strict RFC 8032 canonical point decoding (zip215 = false).
+    pt = ed25519.Point.fromBytes(hexToBytes(clean), false);
+  } catch {
     throw new Error(`${label} is an invalid or small-order curve point`);
   }
-  if (!isPrimeOrder(pt)) {
+  if (pt.is0() || pt.isSmallOrder()) {
+    throw new Error(`${label} is an invalid or small-order curve point`);
+  }
+  if (!pt.isTorsionFree()) {
     throw new Error(`${label} is a mixed-order curve point`);
   }
   return pt;
@@ -457,6 +318,7 @@ function randomScalar(): bigint {
   for (let attempt = 0; attempt < 16; attempt += 1) {
     const rnd = randomBytes(64);
     const s = bytesToBigintLE(rnd) % ED_L;
+    rnd.fill(0);
     if (s !== 0n) return s;
   }
   throw new Error("Failed to sample non-zero Ed25519 scalar");
@@ -466,12 +328,21 @@ function sharedSecretTweakAndTag(sharedPointBytes: Uint8Array): {
   tweak: bigint;
   viewTag: string;
 } {
-  const tweakDigest = blake3(concatBytes([DOMAIN_TWEAK, sharedPointBytes]));
-  const tagDigest = blake3(concatBytes([DOMAIN_TAG, sharedPointBytes]));
-  return {
-    tweak: reduceScalarModL(tweakDigest),
-    viewTag: bytesToHex(tagDigest.subarray(0, 2)),
-  };
+  const tweakInput = concatBytes([DOMAIN_TWEAK, sharedPointBytes]);
+  const tagInput = concatBytes([DOMAIN_TAG, sharedPointBytes]);
+  const tweakDigest = blake3(tweakInput);
+  const tagDigest = blake3(tagInput);
+  try {
+    return {
+      tweak: reduceScalarModL(tweakDigest),
+      viewTag: bytesToHex(tagDigest.subarray(0, 2)),
+    };
+  } finally {
+    tweakInput.fill(0);
+    tagInput.fill(0);
+    tweakDigest.fill(0);
+    tagDigest.fill(0);
+  }
 }
 
 function parseStealthAddressToHex(address: string): string | null {
@@ -548,13 +419,20 @@ export function generateStealthKeypair(): StealthKeypair {
   const spendScalar = randomScalar();
   const scanPubkeyHex = pointToHex(scalarMult(scanScalar, ED_B));
   const spendPubkeyHex = pointToHex(scalarMult(spendScalar, ED_B));
-  return {
-    scanPrivkeyHex: bytesToHex(bigintToBytes32LE(scanScalar)),
-    scanPubkeyHex,
-    spendPrivkeyHex: bytesToHex(bigintToBytes32LE(spendScalar)),
-    spendPubkeyHex,
-    metaAddress: `${STEALTH_META_ADDRESS_PREFIX}${scanPubkeyHex}:${spendPubkeyHex}`,
-  };
+  const scanBytes = bigintToBytes32LE(scanScalar);
+  const spendBytes = bigintToBytes32LE(spendScalar);
+  try {
+    return {
+      scanPrivkeyHex: bytesToHex(scanBytes),
+      scanPubkeyHex,
+      spendPrivkeyHex: bytesToHex(spendBytes),
+      spendPubkeyHex,
+      metaAddress: `${STEALTH_META_ADDRESS_PREFIX}${scanPubkeyHex}:${spendPubkeyHex}`,
+    };
+  } finally {
+    scanBytes.fill(0);
+    spendBytes.fill(0);
+  }
 }
 
 /**
@@ -571,21 +449,40 @@ export function deriveStealthKeypairFromMnemonic(
     throw new Error("Mnemonic must contain at least 12 words");
   }
   const phraseBytes = TEXT_ENCODER.encode(norm);
-  const keyMaterial =
-    passphrase && passphrase.length > 0
-      ? concatBytes([phraseBytes, new Uint8Array([0]), TEXT_ENCODER.encode(passphrase)])
-      : phraseBytes;
-  const scanScalar = reduceScalarModL(blake3(concatBytes([DOMAIN_SCAN_KEY, keyMaterial])));
-  const spendScalar = reduceScalarModL(blake3(concatBytes([DOMAIN_SPEND_KEY, keyMaterial])));
+  const passphraseBytes =
+    passphrase && passphrase.length > 0 ? TEXT_ENCODER.encode(passphrase) : null;
+  const keyMaterial = passphraseBytes
+    ? concatBytes([phraseBytes, new Uint8Array([0]), passphraseBytes])
+    : phraseBytes;
+  const scanInput = concatBytes([DOMAIN_SCAN_KEY, keyMaterial]);
+  const spendInput = concatBytes([DOMAIN_SPEND_KEY, keyMaterial]);
+  const scanDigest = blake3(scanInput);
+  const spendDigest = blake3(spendInput);
+  const scanScalar = reduceScalarModL(scanDigest);
+  const spendScalar = reduceScalarModL(spendDigest);
   const scanPubkeyHex = pointToHex(scalarMult(scanScalar, ED_B));
   const spendPubkeyHex = pointToHex(scalarMult(spendScalar, ED_B));
-  return {
-    scanPrivkeyHex: bytesToHex(bigintToBytes32LE(scanScalar)),
-    scanPubkeyHex,
-    spendPrivkeyHex: bytesToHex(bigintToBytes32LE(spendScalar)),
-    spendPubkeyHex,
-    metaAddress: `${STEALTH_META_ADDRESS_PREFIX}${scanPubkeyHex}:${spendPubkeyHex}`,
-  };
+  const scanBytes = bigintToBytes32LE(scanScalar);
+  const spendBytes = bigintToBytes32LE(spendScalar);
+  try {
+    return {
+      scanPrivkeyHex: bytesToHex(scanBytes),
+      scanPubkeyHex,
+      spendPrivkeyHex: bytesToHex(spendBytes),
+      spendPubkeyHex,
+      metaAddress: `${STEALTH_META_ADDRESS_PREFIX}${scanPubkeyHex}:${spendPubkeyHex}`,
+    };
+  } finally {
+    phraseBytes.fill(0);
+    passphraseBytes?.fill(0);
+    if (keyMaterial !== phraseBytes) keyMaterial.fill(0);
+    scanInput.fill(0);
+    spendInput.fill(0);
+    scanDigest.fill(0);
+    spendDigest.fill(0);
+    scanBytes.fill(0);
+    spendBytes.fill(0);
+  }
 }
 
 // --- Sender: One-Time Stealth Address Derivation ------------------------------
@@ -622,7 +519,13 @@ export function deriveOnetimeAddress(
 
   const R = scalarMult(r, ED_B);
   const shared = pointToBytes(scalarMult(r, V));
-  const { tweak, viewTag } = sharedSecretTweakAndTag(shared);
+  let tweak: bigint;
+  let viewTag: string;
+  try {
+    ({ tweak, viewTag } = sharedSecretTweakAndTag(shared));
+  } finally {
+    shared.fill(0);
+  }
 
   const P = pointAdd(B, scalarMult(tweak, ED_B));
   const pubBytes = pointToBytes(P);
@@ -658,7 +561,13 @@ export function matchStealthAnnouncement(
   }
 
   const shared = pointToBytes(scalarMult(v, R));
-  const { tweak, viewTag } = sharedSecretTweakAndTag(shared);
+  let tweak: bigint;
+  let viewTag: string;
+  try {
+    ({ tweak, viewTag } = sharedSecretTweakAndTag(shared));
+  } finally {
+    shared.fill(0);
+  }
 
   if (announcement.viewTag && announcement.viewTag.trim().toLowerCase() !== viewTag) {
     return { matched: false };
@@ -739,7 +648,13 @@ export function deriveOnetimeSpendKey(params: DeriveOnetimeSpendKeyParams): Stea
   const R = parseValidPoint(params.ephemeralPubkeyHex, "Ephemeral pubkey");
 
   const shared = pointToBytes(scalarMult(v, R));
-  const { tweak, viewTag } = sharedSecretTweakAndTag(shared);
+  let tweak: bigint;
+  let viewTag: string;
+  try {
+    ({ tweak, viewTag } = sharedSecretTweakAndTag(shared));
+  } finally {
+    shared.fill(0);
+  }
 
   const p = (b + tweak) % ED_L;
   if (p === 0n) {
@@ -749,13 +664,17 @@ export function deriveOnetimeSpendKey(params: DeriveOnetimeSpendKeyParams): Stea
   const pubBytes = pointToBytes(P);
   const addressHex = bytesToHex(pubBytes);
   const prefix = params.addressPrefix ?? ADDRESS_PREFIX;
-
-  return {
-    oneTimeScalarHex: bytesToHex(bigintToBytes32LE(p)),
-    address: encodeAddress(pubBytes, prefix),
-    addressHex,
-    viewTag,
-  };
+  const oneTimeScalarBytes = bigintToBytes32LE(p);
+  try {
+    return {
+      oneTimeScalarHex: bytesToHex(oneTimeScalarBytes),
+      address: encodeAddress(pubBytes, prefix),
+      addressHex,
+      viewTag,
+    };
+  } finally {
+    oneTimeScalarBytes.fill(0);
+  }
 }
 
 /**
@@ -777,16 +696,27 @@ export function signSighashWithStealthScalar(
 
   // Deterministic nonce derived from scalar + message (RFC 8032 style)
   const scalarBytes = bigintToBytes32LE(p);
-  const noncePrefix = blake3(concatBytes([DOMAIN_NONCE, scalarBytes]));
-  const r = reduceScalarModL(sha512(concatBytes([noncePrefix, msg])));
-  const R = pointToBytes(scalarMult(r, ED_B));
+  const nonceDomainInput = concatBytes([DOMAIN_NONCE, scalarBytes]);
+  const noncePrefix = blake3(nonceDomainInput);
+  const nonceMsgInput = concatBytes([noncePrefix, msg]);
+  const rHash = sha512(nonceMsgInput);
+  try {
+    const r = reduceScalarModL(rHash);
+    const R = pointToBytes(scalarMult(r, ED_B));
 
-  const k = bytesToBigintLE(sha512(concatBytes([R, pubBytes, msg]))) % ED_L;
-  const s = (r + k * p) % ED_L;
+    const k = bytesToBigintLE(sha512(concatBytes([R, pubBytes, msg]))) % ED_L;
+    const s = (r + k * p) % ED_L;
 
-  const sig = concatBytes([R, bigintToBytes32LE(s)]);
-  return {
-    signatureHex: bytesToHex(sig),
-    publicKeyHex: bytesToHex(pubBytes),
-  };
+    const sig = concatBytes([R, bigintToBytes32LE(s)]);
+    return {
+      signatureHex: bytesToHex(sig),
+      publicKeyHex: bytesToHex(pubBytes),
+    };
+  } finally {
+    scalarBytes.fill(0);
+    nonceDomainInput.fill(0);
+    noncePrefix.fill(0);
+    nonceMsgInput.fill(0);
+    rHash.fill(0);
+  }
 }
