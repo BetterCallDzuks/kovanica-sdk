@@ -153,22 +153,8 @@ export interface TransactionReceipt {
   logs?: ReadonlyArray<TransactionReceiptLog>;
 }
 
-export interface ValidatorInfo {
-  address: string;
-  stake: bigint;
-  commission_bps: number;
-  active: boolean;
-  payout_address: string;
-}
-
-export interface LeaderSlot {
-  round: bigint;
-  leaderIndex: number;
-  leaderAddress: string;
-}
-
 export interface SyncPeerStatus {
-  /** libp2p peer id (transport identity, not the validator key). */
+  /** libp2p peer id (node transport identity). */
   peerId: string;
   /** Last DAG tip round the peer reported, if it has answered a probe. */
   reportedTipRound?: bigint;

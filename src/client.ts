@@ -22,7 +22,6 @@ import type {
   DagTips,
   JsonRpcBatchItemResult,
   JsonRpcBatchRequestItem,
-  LeaderSlot,
   MiningInfo,
   RequestOptions,
   RpcRetryConfig,
@@ -32,7 +31,6 @@ import type {
   TransactionReceipt,
   TransactionReceiptLog,
   TransactionResponse,
-  ValidatorInfo,
 } from "./types";
 import { parseQuantity, toHexQuantity } from "./units";
 
@@ -158,10 +156,6 @@ export const DEFAULT_IDEMPOTENT_RPC_METHODS: ReadonlyArray<string> = Object.free
   "kovanica_syncStatus",
   "kovanica_getMiningInfo",
   "kovanica_getDagTips",
-  "kovanica_getValidators",
-  "kovanica_getStake",
-  "kovanica_getRewards",
-  "kovanica_getLeaderSchedule",
 ]);
 
 const DEFAULT_RETRY_INITIAL_DELAY_MS = 100;
@@ -1033,76 +1027,6 @@ export class KovanicaClient {
   }
 
   // ==========================================================================
-  // Staking & Validator Methods
-  // ==========================================================================
-
-  /**
-   * Returns the current validator set and their stake amounts.
-   * RPC: `kovanica_getValidators`
-   *
-   * @deprecated Obsolete on Hybrid PoW + GHOSTDAG networks (chains 1 & 2), where
-   * block authors are selected by PoW mining. Calling this method returns -32600.
-   * Use {@link getDagTips} and {@link getBlockByHash} instead.
-   */
-  async getValidators(options?: RequestOptions): Promise<ValidatorInfo[]> {
-    const raw = await this.call<RawValidatorInfo[]>("kovanica_getValidators", [], options);
-    return (raw || []).map((v) => ({
-      address: v.address,
-      stake: parseQuantity(v.stake),
-      commission_bps: v.commission_bps,
-      active: v.active,
-      payout_address: v.payout_address,
-    }));
-  }
-
-  /**
-   * Returns the bonded stake for a given address.
-   * RPC: `kovanica_getStake`
-   *
-   * @deprecated Stake is not used for consensus on Hybrid PoW + GHOSTDAG networks
-   * (chains 1 & 2). Calling this method returns -32600.
-   * Use {@link getBalance} for spendable balance and {@link getMiningInfo} for PoW state.
-   */
-  async getStake(address: string, options?: RequestOptions): Promise<bigint> {
-    const raw = await this.call<unknown>("kovanica_getStake", [address], options);
-    return parseQuantity(raw);
-  }
-
-  /**
-   * Returns cumulative earned rewards for a given address.
-   * RPC: `kovanica_getRewards`
-   *
-   * @deprecated Legacy staking rewards are obsolete on Hybrid networks (chains 1 & 2).
-   * Miners receive PoW block rewards directly in executed blocks. Calling this returns -32600.
-   * Use {@link getBalance} instead.
-   */
-  async getRewards(address: string, options?: RequestOptions): Promise<bigint> {
-    const raw = await this.call<unknown>("kovanica_getRewards", [address], options);
-    return parseQuantity(raw);
-  }
-
-  /**
-   * Returns the upcoming leader schedule.
-   * RPC: `kovanica_getLeaderSchedule`
-   *
-   * @deprecated Obsolete on Hybrid PoW + GHOSTDAG networks (chains 1 & 2) where
-   * there is no round-robin committee. Calling this returns -32600.
-   * Use {@link getDagTips} to inspect upcoming and active DAG frontier tips.
-   */
-  async getLeaderSchedule(count = 16, options?: RequestOptions): Promise<LeaderSlot[]> {
-    const raw = await this.call<RawLeaderSlot[]>(
-      "kovanica_getLeaderSchedule",
-      [count],
-      options,
-    );
-    return (raw || []).map((slot) => ({
-      round: parseQuantity(slot.round),
-      leaderIndex: (slot.leaderIndex ?? slot.leader_index)!,
-      leaderAddress: (slot.leaderAddress ?? slot.leader_address)!,
-    }));
-  }
-
-  // ==========================================================================
   // Node Diagnostics & Hybrid PoW + GHOSTDAG (Chains 1 & 2) Methods
   // ==========================================================================
 
@@ -1326,22 +1250,6 @@ interface RawTransactionReceipt {
   success: boolean;
   gasUsed?: string | number;
   logs?: ReadonlyArray<TransactionReceiptLog>;
-}
-
-interface RawValidatorInfo {
-  address: string;
-  stake: string | number;
-  commission_bps: number;
-  active: boolean;
-  payout_address: string;
-}
-
-interface RawLeaderSlot {
-  round: string | number;
-  leader_index?: number;
-  leaderIndex?: number;
-  leader_address?: string;
-  leaderAddress?: string;
 }
 
 interface RawSyncPeerStatus {

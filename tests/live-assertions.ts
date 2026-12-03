@@ -14,7 +14,6 @@ import type {
   DagTips,
   MiningInfo,
   SyncStatus,
-  ValidatorInfo,
 } from "../src/types";
 
 export const LIVE_RPC_URL = process.env.KOVANICA_RPC_URL || "http://127.0.0.1:8545/rpc";
@@ -133,17 +132,13 @@ export interface ExecutedStateOptions {
   genesisBaselineBalance?: bigint;
   expectedChainId?: number;
   expectMiningEnabled?: boolean;
-  expectValidators?: boolean;
 }
 
 export interface ExecutedStateResult {
   height: bigint;
   status: SyncStatus;
-  validators: ValidatorInfo[];
   authorAddress: string;
   balance: bigint;
-  rewards: bigint;
-  stake: bigint;
   mining: MiningInfo;
   tips: DagTips;
   block: BlockResponse | null;
@@ -156,7 +151,6 @@ export interface ExecutedStateResult {
  * executed blocks and state mutations:
  * - Committed height > 0n and syncStatus consistent with height
  * - Active peers connected (peerCount >= 1) with lossless peer status types
- * - Validator set populated
  * - Author account has observable executed rewards (balance strictly exceeds genesis baseline)
  * - Hybrid PoW + GHOSTDAG (Chains 1 & 2) PoW mining and DAG tip shapes consistent
  *
@@ -208,17 +202,10 @@ export async function assertNonzeroExecutedState(
     expect(isNodeSynced(status)).toBe(false);
   }
 
-  // 2. Executed state: balance/reward observable through public SDK methods
-  const validators = await client.getValidators();
-  expect(Array.isArray(validators)).toBe(true);
-  if (options?.expectValidators !== false && validators.length > 0) {
-    expect(validators.length).toBeGreaterThanOrEqual(1);
-  }
-
+  // 2. Executed state: PoW author balance observable through public SDK methods
   const authorAddr =
     options?.authorAddress ||
     process.env.KOVANICA_PRODUCER_ADDRESS ||
-    validators[0]?.address ||
     "kvnck2559l6vnpcchmtkuf2eslmdtxc6wtfm9nf9zqqructs4336nla58y78mdag";
   if (!authorAddr) {
     throw new Error(
@@ -230,22 +217,12 @@ export async function assertNonzeroExecutedState(
   expect(typeof balance).toBe("bigint");
   expect(balance > 0n).toBe(true);
 
-  // On Hybrid PoW + GHOSTDAG (Chains 1 & 2), the NoStake82M emission policy has 0 genesis validator allocation,
-  // while custom funded genesis fixtures (e.g., 2 validators with 450,000 KVNC = 450_000_000_000_000 atoms baseline)
-  // can configure `options?.genesisBaselineBalance`. Each mined block awards PoW rewards to the block author.
-  // Execution evidence requires author balance to strictly exceed the genesis liquid baseline:
-  const baseline = options?.genesisBaselineBalance ?? 450_000_000_000_000n;
-  if (validators.length === 2) {
-    expect(balance).toBeGreaterThan(baseline);
+  // On Hybrid PoW + GHOSTDAG (Chains 1 & 2), each mined block awards PoW rewards directly
+  // to the block author. When a baseline is configured, execution evidence requires author
+  // balance to strictly exceed the genesis liquid baseline:
+  if (options?.genesisBaselineBalance !== undefined) {
+    expect(balance).toBeGreaterThan(options.genesisBaselineBalance);
   }
-
-  const rewards = await client.getRewards(authorAddr);
-  expect(typeof rewards).toBe("bigint");
-  expect(rewards >= 0n).toBe(true);
-
-  const stake = await client.getStake(authorAddr);
-  expect(typeof stake).toBe("bigint");
-  expect(stake >= 0n).toBe(true);
 
   // 3. Consistent getMiningInfo and getDagTips shapes (Hybrid PoW + GHOSTDAG: Chains 1 & 2)
   const expectedChainId = options?.expectedChainId ?? CHAIN_IDS.HYBRID_TESTNET;
@@ -296,11 +273,8 @@ export async function assertNonzeroExecutedState(
   return {
     height,
     status,
-    validators,
     authorAddress: authorAddr,
     balance,
-    rewards,
-    stake,
     mining,
     tips,
     block,
