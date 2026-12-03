@@ -2,6 +2,11 @@
 
 All notable changes to `kovanica-sdk` are documented in this file.
 
+## [1.0.1] - 2026-12-03
+
+### Changed
+- **Canonical Re-Genesis Network Tags:** Updated frozen network tags in `NETWORK_TAGS` and `KNOWN_CHAINS` to Mainnet `1-9b919beb41437b4e` and Testnet `2-cacc3b6fc60b798b` matching `kovanica-l1` `v1.0.3-node`.
+
 ## [1.0.0] - 2026-12-03
 
 ### Security
@@ -151,8 +156,8 @@ All notable changes to `kovanica-sdk` are documented in this file.
   - Hardened SLIP-0010 derivation for Ed25519 using coin type `3007'` (`KOVANICA_COIN_TYPE`).
   - Network-aware address prefixing: `kvnc...dag` on Mainnet (Chain 1) and Devnet (Chain 3), `testnet-kvnc...dag` on Testnet (Chain 2).
 - **Official Network Tag Metadata**:
-  - `MAINNET: "1-f35df34c92001436"`
-  - `TESTNET: "2-24cdb5fadd98b207"`
+  - `MAINNET: "1-9b919beb41437b4e"`
+  - `TESTNET: "2-cacc3b6fc60b798b"`
 - **RPC Error Classification**:
   - `KovanicaRpcError.isInvalidRequest()` to classify JSON-RPC `-32600` rejections as "method exists but is not applicable on this network".
 - Deterministic tests asserting that `getValidators`, `getStake`, and `getLeaderSchedule` surface the L1 #272 hybrid-chain rejection as `KovanicaRpcError` (`-32600`) on Chains `1` and `2`, never as `[]` or `0n`, with a Devnet (`3`) pass-through control.
