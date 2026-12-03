@@ -12,8 +12,8 @@ export const CHAIN_IDS = {
 } as const;
 
 export const NETWORK_TAGS = {
-  MAINNET: "1-f35df34c92001436",
-  TESTNET: "2-24cdb5fadd98b207",
+  MAINNET: "1-9b919beb41437b4e",
+  TESTNET: "2-cacc3b6fc60b798b",
 } as const;
 
 export type ChainId = (typeof CHAIN_IDS)[keyof typeof CHAIN_IDS] | number;
@@ -52,7 +52,7 @@ export const KNOWN_CHAINS: Record<number, ChainConfig> = {
     publicRpcUrl: "https://rpc.kovanica.online/rpc",
     dnsSeeds: ["mainnet.kovanica.online:8000", "seed.kovanica.online:8000"],
     description:
-      "Kovanica Mainnet (Hybrid PoW + GHOSTDAG, KovanicaHash, target 4s, K=5, network tag 1-f35df34c92001436). Strict PRO-21 base32 addresses only.",
+      "Kovanica Mainnet (Hybrid PoW + GHOSTDAG, KovanicaHash, target 4s, K=5, network tag 1-9b919beb41437b4e). Strict PRO-21 base32 addresses only.",
   },
   [CHAIN_IDS.TESTNET]: {
     chainId: CHAIN_IDS.TESTNET,
@@ -68,7 +68,7 @@ export const KNOWN_CHAINS: Record<number, ChainConfig> = {
     publicRpcUrl: "https://rpc-testnet.kovanica.online/rpc",
     dnsSeeds: ["testnet.kovanica.online:8000", "seed.kovanica.online:8000"],
     description:
-      "Kovanica Testnet (Hybrid PoW + GHOSTDAG, KovanicaHash, target 4s, K=5, network tag 2-24cdb5fadd98b207). Strict PRO-21 base32 addresses only.",
+      "Kovanica Testnet (Hybrid PoW + GHOSTDAG, KovanicaHash, target 4s, K=5, network tag 2-cacc3b6fc60b798b). Strict PRO-21 base32 addresses only.",
   },
   [CHAIN_IDS.DEVNET]: {
     chainId: CHAIN_IDS.DEVNET,

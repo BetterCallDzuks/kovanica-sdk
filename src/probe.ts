@@ -57,7 +57,7 @@ export interface RpcNodeProbeResult {
   headerChainId?: bigint;
   /**
    * Canonical network-tag verification for Chains 1 & 2:
-   * - `true`: header matches the canonical tag (`1-f35df34c92001436` or `2-24cdb5fadd98b207`)
+   * - `true`: header matches the canonical tag (`1-9b919beb41437b4e` or `2-cacc3b6fc60b798b`)
    * - `false`: header is present for Chain 1 or 2 and does NOT match the canonical tag
    * - `null`: header is absent, chain ID is unavailable, or chain ID is not Chain 1 / Chain 2
    */

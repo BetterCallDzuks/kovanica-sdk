@@ -13,8 +13,8 @@ describe("chains configuration", () => {
     expect(CHAIN_IDS.TESTNET).toBe(2);
     expect(CHAIN_IDS.HYBRID_TESTNET).toBe(2);
     expect(CHAIN_IDS.DEVNET).toBe(3);
-    expect(NETWORK_TAGS.MAINNET).toBe("1-f35df34c92001436");
-    expect(NETWORK_TAGS.TESTNET).toBe("2-24cdb5fadd98b207");
+    expect(NETWORK_TAGS.MAINNET).toBe("1-9b919beb41437b4e");
+    expect(NETWORK_TAGS.TESTNET).toBe("2-cacc3b6fc60b798b");
     expect("LOCAL" in CHAIN_IDS).toBe(false);
     expect("TESTNET_V2" in CHAIN_IDS).toBe(false);
     expect(KNOWN_CHAINS[4]).toBeUndefined();
@@ -31,7 +31,7 @@ describe("chains configuration", () => {
     expect(mainnet?.decimals).toBe(9);
     expect(mainnet?.consensus).toBe("Hybrid PoW + GHOSTDAG");
     expect(mainnet?.ghostdagK).toBe(5);
-    expect(mainnet?.networkTag).toBe("1-f35df34c92001436");
+    expect(mainnet?.networkTag).toBe("1-9b919beb41437b4e");
     expect(mainnet?.allowsLegacyAddress).toBe(false);
     expect(mainnet?.publicRpcUrl).toBe("https://rpc.kovanica.online/rpc");
     expect(mainnet?.dnsSeeds).toEqual([
@@ -53,7 +53,7 @@ describe("chains configuration", () => {
     expect(testnet?.consensus).toBe("Hybrid PoW + GHOSTDAG");
     expect(testnet?.targetBlockTimeMs).toBe(4000);
     expect(testnet?.ghostdagK).toBe(5);
-    expect(testnet?.networkTag).toBe("2-24cdb5fadd98b207");
+    expect(testnet?.networkTag).toBe("2-cacc3b6fc60b798b");
     expect(testnet?.allowsLegacyAddress).toBe(false);
     expect(testnet?.publicRpcUrl).toBe("https://rpc-testnet.kovanica.online/rpc");
     expect(testnet?.dnsSeeds).toEqual([
