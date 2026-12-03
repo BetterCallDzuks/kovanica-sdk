@@ -41,18 +41,15 @@ export class KovanicaRpcError extends KovanicaError {
   /**
    * True when the node rejected the request as not applicable (code `-32600`).
    *
-   * Kovanica uses this for methods that exist but are unavailable on the
-   * served network — for example `kovanica_getValidators`,
-   * `kovanica_getStake`, and `kovanica_getLeaderSchedule` on the Hybrid
-   * PoW + GHOSTDAG chains `1` and `2`.
+   * Kovanica uses this for methods or parameters unavailable on the served
+   * Hybrid PoW + GHOSTDAG network.
    */
   isInvalidRequest(): boolean {
     return this.code === RpcErrorCode.InvalidRequest;
   }
 
   /**
-   * True when the RPC call is rejected because the network runs Hybrid PoW + GHOSTDAG
-   * without PoS validators, staking, or committee leader schedules (-32600).
+   * True when the RPC call is rejected as unsupported on Hybrid PoW + GHOSTDAG (-32600).
    */
   isHybridUnsupported(): boolean {
     return this.code === RpcErrorCode.InvalidRequest;

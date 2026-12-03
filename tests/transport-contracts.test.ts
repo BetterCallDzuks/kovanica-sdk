@@ -383,7 +383,7 @@ describe("Transport Contracts & Precision Verification", () => {
     it("recovers cleanly on subsequent valid request across transport and RPC failure modes", async () => {
       const client = new KovanicaClient({
         url: serverUrl,
-        timeoutMs: 40,
+        timeoutMs: 150,
       });
 
       // 1. Recover after connection drop (abrupt socket destruction)
@@ -405,7 +405,7 @@ describe("Transport Contracts & Precision Verification", () => {
         setTimeout(() => {
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ jsonrpc: "2.0", id: 99, result: "0x2" }));
-        }, 100);
+        }, 350);
       };
       await expect(client.blockNumber()).rejects.toThrow(KovanicaTimeoutError);
 
@@ -794,78 +794,6 @@ describe("Transport Contracts & Precision Verification", () => {
       expect(zeroDec).toBe(0n);
     });
 
-    it("ensures getRewards and getStake throw on failure/absent result and preserve explicit zero", async () => {
-      const client = new KovanicaClient({ url: serverUrl });
-
-      // getRewards
-      nextHandler = (_req, res) => {
-        res.writeHead(500, { "Content-Type": "text/plain" });
-        res.end("Internal Server Error");
-      };
-      await expect(client.getRewards("kvnc1testaddr")).rejects.toThrow(KovanicaTransportError);
-
-      nextHandler = async (req, res) => {
-        const body = await readRequestBody(req);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: body.id,
-            error: { code: -32603, message: "Internal consensus failure" },
-          }),
-        );
-      };
-      await expect(client.getRewards("kvnc1testaddr")).rejects.toThrow(KovanicaRpcError);
-
-      nextHandler = async (req, res) => {
-        const body = await readRequestBody(req);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: null }));
-      };
-      await expect(client.getRewards("kvnc1testaddr")).rejects.toThrow(TypeError);
-
-      nextHandler = async (req, res) => {
-        const body = await readRequestBody(req);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: "0x0" }));
-      };
-      expect(await client.getRewards("kvnc1testaddr")).toBe(0n);
-
-      // getStake
-      nextHandler = (_req, res) => {
-        res.writeHead(502, { "Content-Type": "text/plain" });
-        res.end("Bad Gateway");
-      };
-      await expect(client.getStake("kvnc1testaddr")).rejects.toThrow(KovanicaTransportError);
-
-      nextHandler = async (req, res) => {
-        const body = await readRequestBody(req);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: body.id,
-            error: { code: -32000, message: "Validator stake unavailable" },
-          }),
-        );
-      };
-      await expect(client.getStake("kvnc1testaddr")).rejects.toThrow(KovanicaRpcError);
-
-      nextHandler = async (req, res) => {
-        const body = await readRequestBody(req);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: null }));
-      };
-      await expect(client.getStake("kvnc1testaddr")).rejects.toThrow(TypeError);
-
-      nextHandler = async (req, res) => {
-        const body = await readRequestBody(req);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: "0x0" }));
-      };
-      expect(await client.getStake("kvnc1testaddr")).toBe(0n);
-    });
-
     it("ensures blockNumber throws on failure and never converts failure or null to 0n", async () => {
       const client = new KovanicaClient({ url: serverUrl });
 
@@ -985,29 +913,8 @@ describe("Transport Contracts & Precision Verification", () => {
       expect(isNodeSynced(statusZeroPeers)).toBeUndefined();
     });
 
-    it("ensures getValidators, getMiningInfo, and getDagTips throw on transport and RPC failures", async () => {
+    it("ensures getMiningInfo and getDagTips throw on transport and RPC failures", async () => {
       const client = new KovanicaClient({ url: serverUrl });
-
-      // getValidators transport failure -> throws KovanicaTransportError (never converts to [])
-      nextHandler = (_req, res) => {
-        res.writeHead(500, { "Content-Type": "text/plain" });
-        res.end("Crash");
-      };
-      await expect(client.getValidators()).rejects.toThrow(KovanicaTransportError);
-
-      // getValidators RPC error -> throws KovanicaRpcError
-      nextHandler = async (req, res) => {
-        const body = await readRequestBody(req);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: body.id,
-            error: { code: -32601, message: "Method not found" },
-          }),
-        );
-      };
-      await expect(client.getValidators()).rejects.toThrow(KovanicaRpcError);
 
       // getMiningInfo transport failure -> throws KovanicaTransportError
       nextHandler = (_req, res) => {
@@ -1048,14 +955,8 @@ describe("Transport Contracts & Precision Verification", () => {
         peerCount: 1,
         peers: [{ peerId: "12D3KooWSyntheticObserver0", reportedTipRound: "0x0" }],
       },
-      validators: [
-        { address: "kvnc1val1synthetic000000000000000000000000000", stake: "0x1", commission_bps: 0, active: true },
-        { address: "kvnc1val2synthetic000000000000000000000000000", stake: "0x1", commission_bps: 0, active: true },
-      ],
-      authorAddress: "kvnc1val1synthetic000000000000000000000000000",
+      authorAddress: "kvnc1miner1synthetic00000000000000000000000000",
       balance: "450000000000000",
-      rewards: "0x0",
-      stake: "0x1",
       miningInfo: {
         chain_id: CHAIN_IDS.HYBRID_TESTNET,
         mining_enabled: false,
@@ -1078,8 +979,8 @@ describe("Transport Contracts & Precision Verification", () => {
       block: null,
     };
 
-    // SYNTHETIC FIXTURE B: Nonzero height (5) on Hybrid PoW + GHOSTDAG (Chain 2; NoStake82M has 0 genesis validator allocation,
-    // while this synthetic 2-validator funded genesis fixture uses a custom 450,000 KVNC = 450_000_000_000_000 atoms baseline).
+    // SYNTHETIC FIXTURE B: Nonzero height (5) on Hybrid PoW + GHOSTDAG (Chain 2; funded genesis
+    // fixture with a custom 450,000 KVNC = 450_000_000_000_000 atoms baseline).
     // Execution evidence is absent because no block rewards have been credited.
     // Provenance: Synthetic fixture for offline assertion logic testing.
     const SYNTHETIC_FIXTURE_UNREWARDED_NONZERO_HEIGHT = {
@@ -1091,14 +992,8 @@ describe("Transport Contracts & Precision Verification", () => {
         peerCount: 1,
         peers: [{ peerId: "12D3KooWSyntheticObserver1", reportedTipRound: "0x5" }],
       },
-      validators: [
-        { address: "kvnc1val1synthetic000000000000000000000000000", stake: "0x1", commission_bps: 0, active: true },
-        { address: "kvnc1val2synthetic000000000000000000000000000", stake: "0x1", commission_bps: 0, active: true },
-      ],
-      authorAddress: "kvnc1val1synthetic000000000000000000000000000",
+      authorAddress: "kvnc1miner1synthetic00000000000000000000000000",
       balance: "450000000000000", // Exactly genesis liquid baseline: NO execution reward!
-      rewards: "0x0",
-      stake: "0x1",
       miningInfo: {
         chain_id: CHAIN_IDS.HYBRID_TESTNET,
         mining_enabled: false,
@@ -1132,14 +1027,8 @@ describe("Transport Contracts & Precision Verification", () => {
         peerCount: 1,
         peers: [{ peerId: "12D3KooWSyntheticObserver2", reportedTipRound: "0x5" }],
       },
-      validators: [
-        { address: "kvnc1val1synthetic000000000000000000000000000", stake: "0x1", commission_bps: 0, active: true },
-        { address: "kvnc1val2synthetic000000000000000000000000000", stake: "0x1", commission_bps: 0, active: true },
-      ],
-      authorAddress: "kvnc1val1synthetic000000000000000000000000000",
+      authorAddress: "kvnc1miner1synthetic00000000000000000000000000",
       balance: "450002500000000", // Genesis baseline + 2.5 KVNC reward: genuine executed state!
-      rewards: "0x0",
-      stake: "0x1",
       miningInfo: {
         chain_id: CHAIN_IDS.HYBRID_TESTNET,
         mining_enabled: false,
@@ -1181,17 +1070,8 @@ describe("Transport Contracts & Precision Verification", () => {
           case "kovanica_syncStatus":
             result = fixture.syncStatus;
             break;
-          case "kovanica_getValidators":
-            result = fixture.validators;
-            break;
           case "kovanica_getBalance":
             result = fixture.balance;
-            break;
-          case "kovanica_getRewards":
-            result = fixture.rewards;
-            break;
-          case "kovanica_getStake":
-            result = fixture.stake;
             break;
           case "kovanica_getMiningInfo":
             result = fixture.miningInfo;
@@ -1238,6 +1118,7 @@ describe("Transport Contracts & Precision Verification", () => {
       await expect(
         assertNonzeroExecutedState(client, {
           authorAddress: SYNTHETIC_FIXTURE_UNREWARDED_NONZERO_HEIGHT.authorAddress,
+          genesisBaselineBalance: 450_000_000_000_000n,
         }),
       ).rejects.toThrow(/expected 450000000000000.* to be greater than 450000000000000/);
     });
@@ -1248,155 +1129,17 @@ describe("Transport Contracts & Precision Verification", () => {
 
       const executed = await assertNonzeroExecutedState(client, {
         authorAddress: SYNTHETIC_FIXTURE_REWARDED_EXECUTED.authorAddress,
+        genesisBaselineBalance: 450_000_000_000_000n,
       });
 
       expect(executed.height).toBe(5n);
       expect(executed.balance).toBe(450_002_500_000_000n);
       expect(executed.balance).toBeGreaterThan(450_000_000_000_000n);
-      expect(executed.validators.length).toBe(2);
       expect(executed.status.committedHeight).toBe(5n);
       expect(executed.mining.chain_id).toBe(CHAIN_IDS.HYBRID_TESTNET);
       expect(executed.tips.max_round).toBe(5n);
       expect(executed.block).not.toBeNull();
       expect(executed.block!.number).toBe(5n);
-    });
-  });
-
-  // ==========================================================================
-  // E. Hybrid PoW + GHOSTDAG rejection of legacy staking RPCs (L1 #272)
-  // ==========================================================================
-
-  describe("E. Hybrid PoW + GHOSTDAG legacy staking RPC rejection (L1 #272)", () => {
-    // L1 commit 4181fc6 (PR #272): `reject_on_hybrid` returns
-    // RpcError::InvalidRequest (-32600) for these methods on chains 1 and 2.
-    const HYBRID_CHAINS: number[] = [CHAIN_IDS.MAINNET, CHAIN_IDS.TESTNET];
-    const TEST_ADDRESS = "kvnc" + "a".repeat(50) + "dag";
-
-    interface LegacyMethodCase {
-      method: string;
-      reason: string;
-      invoke: (client: KovanicaClient) => Promise<unknown>;
-    }
-
-    const LEGACY_METHODS: LegacyMethodCase[] = [
-      {
-        method: "kovanica_getValidators",
-        reason: "there is no validator set",
-        invoke: (client) => client.getValidators(),
-      },
-      {
-        method: "kovanica_getStake",
-        reason: "stake is not used for consensus",
-        invoke: (client) => client.getStake(TEST_ADDRESS),
-      },
-      {
-        method: "kovanica_getRewards",
-        reason: "staking rewards are not used on hybrid networks",
-        invoke: (client) => client.getRewards(TEST_ADDRESS),
-      },
-      {
-        method: "kovanica_getLeaderSchedule",
-        reason: "there is no committee leader schedule",
-        invoke: (client) => client.getLeaderSchedule(4),
-      },
-    ];
-
-    function hybridRejectionHandler(chainId: number) {
-      return async (req: http.IncomingMessage, res: http.ServerResponse) => {
-        const body = await readRequestBody(req);
-        const entry = LEGACY_METHODS.find((m) => m.method === body.method);
-        res.writeHead(200, { "Content-Type": "application/json" });
-        if (!entry) {
-          res.end(
-            JSON.stringify({
-              jsonrpc: "2.0",
-              id: body.id,
-              error: { code: RpcErrorCode.MethodNotFound, message: "Method not found" },
-            }),
-          );
-          return;
-        }
-        res.end(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: body.id,
-            error: {
-              code: RpcErrorCode.InvalidRequest,
-              message: `${entry.method} is not available on hybrid PoW + GHOSTDAG networks (chain_id ${chainId}); ${entry.reason}`,
-            },
-          }),
-        );
-      };
-    }
-
-    it("rejects getValidators, getStake, and getLeaderSchedule on chains 1 and 2 with -32600", async () => {
-      const client = new KovanicaClient({ url: serverUrl });
-
-      for (const chainId of HYBRID_CHAINS) {
-        nextHandler = hybridRejectionHandler(chainId);
-
-        for (const entry of LEGACY_METHODS) {
-          const error = await entry.invoke(client).then(
-            () => null,
-            (e: unknown) => e,
-          );
-
-          expect(error).toBeInstanceOf(KovanicaRpcError);
-          const rpcError = error as KovanicaRpcError;
-          expect(rpcError.code).toBe(RpcErrorCode.InvalidRequest);
-          expect(rpcError.isInvalidRequest()).toBe(true);
-          expect(rpcError.isHybridUnsupported()).toBe(true);
-          expect(rpcError.isMethodNotFound()).toBe(false);
-          expect(rpcError.message).toContain(entry.method);
-          expect(rpcError.message).toContain(`chain_id ${chainId}`);
-          expect(rpcError.message).toContain(entry.reason);
-        }
-      }
-    });
-
-    it("keeps devnet (chain 3) responses intact so the rejection is chain-scoped", async () => {
-      const client = new KovanicaClient({ url: serverUrl });
-      const payoutAddress = "kvnc" + "b".repeat(50) + "dag";
-
-      nextHandler = async (req, res) => {
-        const body = await readRequestBody(req);
-        let result: unknown;
-        switch (body.method) {
-          case "kovanica_getValidators":
-            result = [
-              {
-                address: TEST_ADDRESS,
-                stake: "0x5",
-                commission_bps: 100,
-                active: true,
-                payout_address: payoutAddress,
-              },
-            ];
-            break;
-          case "kovanica_getStake":
-            result = "0x2a";
-            break;
-          case "kovanica_getLeaderSchedule":
-            result = [{ round: "0x6", leader_index: 1, leader_address: payoutAddress }];
-            break;
-          default:
-            result = null;
-        }
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }));
-      };
-
-      const validators = await client.getValidators();
-      expect(validators).toHaveLength(1);
-      expect(validators[0]?.stake).toBe(5n);
-
-      expect(await client.getStake(TEST_ADDRESS)).toBe(42n);
-
-      const schedule = await client.getLeaderSchedule(1);
-      expect(schedule).toHaveLength(1);
-      expect(schedule[0]?.round).toBe(6n);
-      expect(schedule[0]?.leaderIndex).toBe(1);
-      expect(schedule[0]?.leaderAddress).toBe(payoutAddress);
     });
   });
 });

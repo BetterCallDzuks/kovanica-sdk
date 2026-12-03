@@ -66,7 +66,6 @@ export type {
   JsonRpcRequest,
   JsonRpcResponse,
   KovanicaAddress,
-  LeaderSlot,
   MiningInfo,
   RequestOptions,
   SyncPeerStatus,
@@ -75,7 +74,6 @@ export type {
   TransactionReceipt,
   TransactionReceiptLog,
   TransactionResponse,
-  ValidatorInfo,
 } from "./types";
 
 // Errors

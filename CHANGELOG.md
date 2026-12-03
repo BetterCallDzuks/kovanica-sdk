@@ -2,6 +2,20 @@
 
 All notable changes to `kovanica-sdk` are documented in this file.
 
+## [1.0.0] - 2026-12-03
+
+### Security
+- **Constant-Time Ed25519 Cryptography (`#39`):** Replaced custom variable-time BigInt Ed25519 arithmetic across `src/stealth.ts`, `src/wallet.ts`, `src/contracts.ts`, and `src/tx-decode.ts` with audited constant-time `@noble/curves`.
+- **Wallet Secret Hygiene (`#38`):** Added explicit zeroization of secret key material, hid `secretKey` from JSON serialization, and added canonical DNS seeds and public RPC URLs to `src/chains.ts`.
+- **Stealth ECDH Hardening (`#36`):** Rejected mixed-order ECDH points in KVP-103 stealth derivation and added optional BIP-39 passphrase support.
+
+### Added
+- **Runnable Examples Kit (`#33`):** Added end-to-end TypeScript examples (`examples/01-transfer-kvnc.ts` through `examples/05-stealth-send-scan.ts`).
+- **Automated npm Publishing (`#34`):** Added `.github/workflows/publish.yml` with npm OIDC `--provenance` attestation and version/tag guard.
+
+### Removed
+- **Obsolete PoS / Staking RPC Surface:** Removed unused legacy staking/committee client methods (`getValidators`, `getStake`, `getRewards`, `getLeaderSchedule`, `ValidatorInfo`, `LeaderSlot`) and aligned all chains (`1`, `2`, `3`) to Hybrid PoW + GHOSTDAG (`K = 5`, target `4 s`).
+
 ## [0.10.0] - 2026-11-26
 
 ### Added

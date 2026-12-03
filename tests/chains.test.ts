@@ -42,8 +42,8 @@ describe("chains configuration", () => {
     const devnet = getChainConfig(CHAIN_IDS.DEVNET);
     expect(devnet).toBeDefined();
     expect(devnet?.name).toBe("Devnet");
-    expect(devnet?.consensus).toBe("Mysticeti");
-    expect(devnet?.ghostdagK).toBeUndefined();
+    expect(devnet?.consensus).toBe("Hybrid PoW + GHOSTDAG");
+    expect(devnet?.ghostdagK).toBe(5);
     expect(devnet?.networkTag).toBeUndefined();
     expect(devnet?.allowsLegacyAddress).toBe(true);
 

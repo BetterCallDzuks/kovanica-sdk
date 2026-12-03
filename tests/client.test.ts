@@ -72,14 +72,12 @@ describe("KovanicaClient & HttpTransport", () => {
     }
   });
 
-  it("handles getBalance, getNonce, getStake, and getRewards", async () => {
+  it("handles getBalance and getNonce", async () => {
     const mockTransport: Transport = {
       send: vi
         .fn()
         .mockResolvedValueOnce("0x2540be400") // 10 KVNC
-        .mockResolvedValueOnce("0x4") // nonce 4
-        .mockResolvedValueOnce("0x12a05f200") // 5 KVNC stake
-        .mockResolvedValueOnce("0x0"), // 0 rewards
+        .mockResolvedValueOnce("0x4"), // nonce 4
     };
     const client = new KovanicaClient({ transport: mockTransport });
 
@@ -88,34 +86,6 @@ describe("KovanicaClient & HttpTransport", () => {
 
     const nonce = await client.getNonce("kvnc123dag");
     expect(nonce).toBe(4n);
-
-    const stake = await client.getStake("kvnc123dag");
-    expect(stake).toBe(5_000_000_000n);
-
-    const rewards = await client.getRewards("kvnc123dag");
-    expect(rewards).toBe(0n);
-  });
-
-  it("handles getValidators with parsed BigInt stakes", async () => {
-    const mockValidators = [
-      {
-        address: "kvncval1dag",
-        stake: "0x2540be400",
-        commission_bps: 500,
-        active: true,
-        payout_address: "kvncpayout1dag",
-      },
-    ];
-
-    const mockTransport: Transport = {
-      send: vi.fn().mockResolvedValue(mockValidators),
-    };
-    const client = new KovanicaClient({ transport: mockTransport });
-
-    const validators = await client.getValidators();
-    expect(validators).toHaveLength(1);
-    expect(validators[0].stake).toBe(10_000_000_000n);
-    expect(validators[0].commission_bps).toBe(500);
   });
 
   it("handles syncStatus and node diagnostics with L1 camelCase contract", async () => {

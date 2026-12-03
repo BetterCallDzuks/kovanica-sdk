@@ -23,7 +23,7 @@ export interface ChainConfig {
   name: string;
   ticker: string;
   decimals: number;
-  consensus: "Mysticeti" | "Hybrid PoW + GHOSTDAG";
+  consensus: "Hybrid PoW + GHOSTDAG";
   targetBlockTimeMs: number;
   ghostdagK?: number;
   /** Official `<chain_id>-<16 hex genesis digest>` wire network tag when frozen. */
@@ -75,11 +75,12 @@ export const KNOWN_CHAINS: Record<number, ChainConfig> = {
     name: "Devnet",
     ticker: "KVNC",
     decimals: 9,
-    consensus: "Mysticeti",
+    consensus: "Hybrid PoW + GHOSTDAG",
     targetBlockTimeMs: 4000,
+    ghostdagK: 5,
     allowsLegacyAddress: true,
     defaultRpcUrl: "http://127.0.0.1:8545/rpc",
-    description: "Devnet / local cluster testing environment (Mysticeti). Legacy hex addresses allowed.",
+    description: "Devnet / local cluster testing environment (Hybrid PoW + GHOSTDAG). Legacy hex addresses allowed.",
   },
 };
 
